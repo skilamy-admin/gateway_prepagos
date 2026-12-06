@@ -52,6 +52,10 @@ Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reci
 
 **Fuente:** especificación OpenAPI oficial (`/redocusaurus/api-v2.yaml`, enlazada desde el portal de desarrolladores de Valuetopup) y guías del portal (Transaction Flow, Authentication, Test Simulation).
 
+- Portal de desarrolladores (referencia de la API v2): https://docs.valuetopup.com/api/v2/
+- Especificación OpenAPI 3.0.4 («Valuetopup API Specification», versión `v2`): https://docs.valuetopup.com/redocusaurus/api-v2.yaml. El enlace de descarga del portal apunta a la misma ruta en el sandbox: https://sandbox.valuetopup.com/redocusaurus/api-v2.yaml
+- No quedó anotado de cuál de los dos servidores se descargó el archivo el 2026-11-23. Las URLs se agregaron el 2026-12-04.
+
 - **Campo `correlationId`:** la guía «Transaction Flow» lo escribe `corelationId`, pero la especificación usa `correlationId` (1 a 50 caracteres). Se usa el de la especificación.
 - **Tipos:** `skuId`, `productId`, `operatorId` y `transactionId` son enteros en la API. En la base se guardan como texto, como se decidió en el paso 3.
 - **`mobile`:** se envía con código de país y sin «+» (p. ej. `18765550123`), según el ejemplo del sandbox.
@@ -75,6 +79,8 @@ Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reci
   - empieza por `1876` y termina en `888`: denominación inválida;
   - `500`: cuenta no activada.
 - **Bloqueo (2026-11-23):** el sandbox responde HTTP 401 a todas las llamadas con las credenciales cargadas (sin espacios ni caracteres extraños). Falta la prueba manual de `balance` y `catalog sync` que pide el brief. Se pidió a Skilamy verificar las credenciales.
+- **Resuelto (2026-12-06):** Skilamy recargó las credenciales y el sandbox ya responde. Prueba manual OK: `balance` (100000 disponibles), `catalog sync` (488 productos RTR, 1336 SKUs, 123 códigos de error) y `tests/sandbox` en verde.
+- **`/account/balance` no sigue la especificación:** la especificación dice que `payLoad` es un número (`DecimalApiResponseViewModel`), pero el sandbox devuelve un objeto, `{"balance": -100000.000}`. Manda lo que responde la API: el cliente acepta el objeto y también el número suelto, por si producción sigue la especificación.
 
 ## 2026-11-23 — Seguridad y CLI de configuración (paso 4)
 

@@ -13,6 +13,16 @@ class _Pn(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+class AccountBalance(_Pn):
+    """payLoad real de /account/balance en el sandbox: {"balance": -100000.000}.
+
+    La especificación dice que payLoad es un número suelto; el sandbox (2026-12-06) devuelve
+    este objeto. El cliente acepta las dos formas.
+    """
+
+    balance: Decimal
+
+
 class Amount(_Pn):
     """`min` / `max` de un SKU."""
 

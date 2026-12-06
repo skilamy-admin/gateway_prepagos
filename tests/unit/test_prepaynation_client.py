@@ -69,6 +69,14 @@ def test_basic_auth_y_registro_sin_credenciales() -> None:
     assert PASSWORD not in repr(cliente(h))
 
 
+def test_saldo_como_objeto_o_numero() -> None:
+    # El sandbox responde {"balance": n}; la especificación documenta un número suelto.
+    r = cliente(responde(ok({"balance": -100000.000}))).balance()
+    assert r.ok and r.payload == Decimal("-100000")
+    r = cliente(responde(ok(-50))).balance()
+    assert r.ok and r.payload == Decimal("-50")
+
+
 def test_saldo_negativo_es_disponible() -> None:
     assert available_balance(Decimal("-50")) == Decimal("50")
 

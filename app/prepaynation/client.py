@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Env, Setting
 from app.prepaynation.models import (
+    AccountBalance,
     CostInformation,
     Country,
     ErrorCode,
@@ -241,7 +242,11 @@ class PrepaynationClient:
     # --- Endpoints ----------------------------------------------------------------------------
 
     def balance(self) -> PnResponse[Decimal]:
-        return self._call("GET", "/account/balance", TypeAdapter(Decimal))
+        r = self._call("GET", "/account/balance", TypeAdapter(AccountBalance | Decimal))
+        valor = r.payload.balance if isinstance(r.payload, AccountBalance) else r.payload
+        return PnResponse(
+            r.http_status, r.response_code, r.response_message, valor, r.raw, r.trace_id
+        )
 
     def countries(self) -> PnResponse[list[Country]]:
         return self._call("GET", "/catalog/countries", TypeAdapter(list[Country]))
