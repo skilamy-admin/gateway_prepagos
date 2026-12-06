@@ -38,7 +38,8 @@ Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reci
   - número terminado en `666666` → **Cloudflare corta a los 125 s con HTTP 524** (su límite de lectura es 120 s), sin decir si la recarga se hizo → UNKNOWN, sin reenvío. `/transaction/status` responde `852` («in the process of Topup by the Carrier»); a los 5 minutos seguía en `852`. Producción también pasa por Cloudflare, así que un topup que tarde más de 120 s llegará siempre como 524: tratarlo como ambiguo (UNKNOWN) es obligatorio.
 - **Observaciones del sandbox:**
   - el recibo trae `faceValue` 0.01 y `discount` 0.01; `invoiceAmount` sí coincide con `estimatecost`;
-  - **impuesto:** en Jamaica, `localCurrencyAmount` (1401.17) incluye el impuesto de venta (`salesTaxAmount` 280.23); al usuario le llega `localCurrencyAmountExcludingTax` (1120.94). La tolerancia se compara con `localCurrencyAmount`, igual que el `deliveredAmount` del catálogo con el que se validan las recompensas. **Hay que confirmar con Skilamy qué monto representa la recompensa en Costa Rica.**
+  - **impuesto:** en Jamaica, `localCurrencyAmount` (1401.17) incluye el impuesto de venta (`salesTaxAmount` 280.23); al usuario le llega `localCurrencyAmountExcludingTax` (1120.94). La tolerancia se compara con `localCurrencyAmount`, igual que el `deliveredAmount` del catálogo con el que se validan las recompensas.
+  - **Decisión de Skilamy (2026-12-06): el monto de la recompensa incluye el impuesto.** Se compara con `localCurrencyAmount` (con impuesto), como ya hace el worker.
 - **SKUs de Costa Rica sin `benefitType` en el sandbox:** `benefit_type` llega vacío, así que el filtro de saldo (Talktime) no encuentra SKUs de Costa Rica en el sandbox. No afecta las pruebas (se hacen con Jamaica), pero hay que revisarlo con el catálogo de producción.
 
 ## 2026-11-23 — API v1 (paso 6)
