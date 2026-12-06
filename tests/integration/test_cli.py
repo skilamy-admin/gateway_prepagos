@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import CliRunner
 
@@ -175,6 +175,10 @@ def pn_simulado(monkeypatch: pytest.MonkeyPatch) -> None:
         return original(session, env, **kw)  # type: ignore[arg-type]
 
     monkeypatch.setattr(cli, "client_for_env", falso)
+    # topup recheck usa el cliente del worker: también al simulado, nunca al sandbox real.
+    import app.worker.common as worker_common
+
+    monkeypatch.setattr(worker_common, "client_for_env", falso)
     gw("credentials", "set", "--env", "sandbox", input="u\np\np\n")
 
 
@@ -261,3 +265,37 @@ def test_product_set_caps_y_phone_limit(producto: str, session: Session) -> None
     session.expire_all()
     p = session.scalars(select(Product)).one()
     assert (p.daily_cap, p.monthly_cap, p.max_per_phone) == (None, None, None)
+
+
+def test_topup_show_y_recheck(pn_simulado: None, session: Session, reward: object) -> None:
+    from datetime import UTC, datetime
+
+    from app.models import Reward, Topup, TopupEvent, TopupStatus
+    from tests.integration.conftest import nueva_topup
+
+    assert isinstance(reward, Reward)
+    t = nueva_topup(reward)
+    session.add(t)
+    session.commit()
+    session.add(TopupEvent(topup_id=t.id, env=t.env, type="pn_call",
+                           request={"method": "POST", "path": "/transaction/topup",
+                                    "body": {"skuId": 4057}},
+                           response={"responseCode": "510", "responseMessage": "Out of stock"},
+                           http_status=200, latency_ms=12))  # fmt: skip
+    session.commit()
+    for ref in (t.id, t.correlation_id, t.external_ref):
+        out = gw("topup", "show", ref)
+        assert t.id in out and "PENDING" in out
+        assert "POST /transaction/topup" in out and "510 Out of stock" in out and "(12 ms)" in out
+    assert "No hay recargas" in gw("topup", "show", "nada", ok=False)
+    assert "aún no se envió" in gw("topup", "recheck", t.id, ok=False)
+
+    # UNKNOWN: recheck consulta /transaction/status. El simulado de catálogo no conoce esa
+    # ruta (404 sin código): la consulta falla y la recarga sigue UNKNOWN, sin reenviar.
+    session.execute(
+        update(Topup).where(Topup.id == t.id)
+        .values(status=TopupStatus.SUBMITTED, submitted_at=datetime.now(UTC), sku_id="4057")
+    )  # fmt: skip
+    session.execute(update(Topup).where(Topup.id == t.id).values(status=TopupStatus.UNKNOWN))
+    session.commit()
+    assert f"{t.id}: UNKNOWN" in gw("topup", "recheck", t.id)
