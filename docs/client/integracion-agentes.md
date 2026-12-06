@@ -13,7 +13,7 @@ manda el gateway: avisa a Skilamy de la diferencia.
 | Pieza | Estado |
 |---|---|
 | API v1 (`/v1/topups`, `/v1/rewards`) | Implementada y probada. |
-| Ejecución de recargas (worker) | **En desarrollo.** Hoy las recargas quedan en `PENDING`. |
+| Ejecución de recargas (worker) | Implementada y probada contra el sandbox (rama `paso-7-worker`). Se activa en el servidor con el despliegue del paso 8. |
 | Dominio público `https://recargas.skilamy.com` | **Aún no desplegado** (Nginx + HTTPS llega en el paso 8). |
 | Webhooks de resultado | **No implementados** (fase 2). Hoy el resultado se obtiene consultando. |
 | Entorno de producción (`sk_live_`) | No habilitado. Todo el desarrollo va contra `sk_test_` (sandbox). |
@@ -126,7 +126,7 @@ la respuesta es `404 not_found`.
 | `env` | `test` (sandbox) o `live` (producción). |
 | `amount`, `currency` | Monto en moneda local que fija la recompensa. `amount` es número JSON. |
 | `phone` | Número normalizado a E.164. |
-| `error_code` | Código de Prepaynation, solo si `status == "FAILED"`; si no, `null`. |
+| `error_code` | Solo si `status == "FAILED"`; si no, `null`. Código de Prepaynation (p. ej. `510`) o del gateway (empieza por `gw_`, ver §6). |
 | `created_at`, `finalized_at` | ISO 8601. `finalized_at` solo en estados finales. |
 
 ### 4.5 `GET /v1/rewards` — recompensas activas del producto
@@ -183,6 +183,17 @@ Si sigue en `UNKNOWN` después de 24 h, escala a Skilamy con `id` y `external_re
 Los rechazos de Prepaynation **no** llegan en la respuesta del POST: llegan después como
 `FAILED` con `error_code` (p. ej. `501` número inválido, `510` sin stock).
 
+Códigos del gateway (la recarga se rechazó **antes** de enviarla a Prepaynation; no se cobró):
+
+| `error_code` | Significado |
+|---|---|
+| `gw_oper` | No se pudo determinar un operador con recargas de saldo para ese número. |
+| `gw_no_sku` | El operador no tiene una recarga que entregue el monto de la recompensa. |
+| `gw_amount` | Ninguna recarga del operador entrega el monto exacto (se acepta hasta +1 %). |
+| `gw_retry` | Prepaynation no respondió tras varios intentos antes del envío. |
+
+Ante cualquier `gw_…`, avisa a Skilamy: suele indicar una recompensa mal configurada.
+
 ## 7. Errores
 
 Formato único:
@@ -238,7 +249,7 @@ de §6 es la fuente de verdad.
   - `666666`: timeout de 120 s (verás `UNKNOWN`);
   - `555555`: timeout de 90 s;
   - `510`: sin stock (`FAILED`, `error_code` `510`);
-  - termina en `888`: denominación inválida;
+  - termina en `888`: denominación inválida (en la práctica el sandbox responde `590`, `FAILED`);
   - `500`: cuenta no activada.
 - Prueba al menos:
   - creación y consulta hasta estado final;

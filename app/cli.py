@@ -5,6 +5,7 @@ Toda acción que cambia datos queda en audit_log (sin secretos).
 
 import getpass
 import ipaddress
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -37,6 +38,8 @@ from app.models import (
     ProductStatus,
     Reward,
     Setting,
+    Topup,
+    TopupEvent,
 )
 from app.prepaynation.catalog_sync import sync_catalog
 from app.prepaynation.client import (
@@ -71,6 +74,8 @@ app.add_typer(key_app, name="key")
 app.add_typer(reward_app, name="reward")
 app.add_typer(credentials_app, name="credentials")
 app.add_typer(catalog_app, name="catalog")
+topup_app = typer.Typer(help="Recargas: línea de tiempo y reconsulta", no_args_is_help=True)
+app.add_typer(topup_app, name="topup")
 
 
 class PnEnv(StrEnum):
@@ -811,3 +816,98 @@ def balance(env: Annotated[PnEnv, typer.Option(help="sandbox o production")]) ->
     if not r.ok or r.payload is None:
         raise _fail(f"Prepaynation respondió {r.describe()}")
     typer.echo(f"Saldo disponible ({env.value}): {available_balance(r.payload)}")
+
+
+# --- Recargas ---------------------------------------------------------------------------------
+
+
+def _resumen_evento(e: TopupEvent) -> str:
+    """Una línea por evento. Los eventos nunca contienen credenciales."""
+    partes: list[str] = []
+    req, resp = e.request or {}, e.response or {}
+    if e.type == "pn_call":
+        partes.append(f"{req.get('method', '')} {req.get('path', '')}".strip())
+        if "body" in req:
+            partes.append(json.dumps(req["body"], ensure_ascii=False, default=str))
+        if e.http_status is not None:
+            partes.append(f"→ HTTP {e.http_status}")
+        if isinstance(resp, dict):
+            if "responseCode" in resp:
+                partes.append(f"{resp.get('responseCode')} {resp.get('responseMessage') or ''}")
+            elif "error" in resp:
+                partes.append(str(resp["error"]))
+        if e.latency_ms is not None:
+            partes.append(f"({e.latency_ms} ms)")
+    else:
+        if req:
+            partes.append(json.dumps(req, ensure_ascii=False, default=str))
+        if resp:
+            partes.append(json.dumps(resp, ensure_ascii=False, default=str))
+    return " ".join(p for p in partes if p)
+
+
+@topup_app.command("show")
+def topup_show(
+    ref: Annotated[str, typer.Argument(help="id (tp_…), correlation_id o external_ref")],
+) -> None:
+    """Muestra una recarga y su línea de tiempo completa."""
+    with _session() as s:
+        recargas = list(
+            s.scalars(
+                select(Topup)
+                .where(
+                    (Topup.id == ref) | (Topup.correlation_id == ref) | (Topup.external_ref == ref)
+                )
+                .order_by(Topup.created_at)
+            )
+        )
+        if not recargas:
+            raise _fail(f"No hay recargas con id, correlation_id o external_ref «{ref}»")
+        for i, t in enumerate(recargas):
+            if i:
+                typer.echo("")
+            producto = s.get_one(Product, t.product_id)
+            entorno = ENV_TO_PN_ENV[t.env].value
+            typer.echo(f"{t.id}  {t.status}  ({producto.code}, {entorno})")
+            filas = [
+                ("external_ref", t.external_ref),
+                ("correlation_id", t.correlation_id),
+                ("teléfono", t.phone),
+                ("monto", f"{t.amount} {t.currency}"),
+                ("operador", f"{t.operator_id or '—'} ({t.operator_source or '—'})"),
+                ("SKU", t.sku_id or "—"),
+                ("respuesta PN", f"{t.pn_response_code or '—'} {t.pn_response_message or ''}"),
+                ("transactionId", t.pn_transaction_id or "—"),
+                ("faceValue", str(t.face_value or "—")),
+                ("invoiceAmount", str(t.invoice_amount or "—")),
+                ("fee / discount", f"{t.fee or '—'} / {t.discount or '—'}"),
+                ("creada", _fecha(t.created_at)),
+                ("enviada", _fecha(t.submitted_at)),
+                ("cerrada", _fecha(t.finalized_at)),
+                ("consultas", f"{t.attempts}; próxima: {_fecha(t.next_check_at)}"),
+            ]
+            for nombre, valor in filas:
+                typer.echo(f"  {nombre:<15} {valor.strip()}")
+            typer.echo("  Línea de tiempo:")
+            eventos = s.scalars(
+                select(TopupEvent)
+                .where(TopupEvent.topup_id == t.id)
+                .order_by(TopupEvent.at, TopupEvent.id)
+            )
+            for e in eventos:
+                hora = e.at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+                typer.echo(f"    {hora}  {e.type:<14} {_resumen_evento(e)}")
+
+
+@topup_app.command("recheck")
+def topup_recheck(topup_id: Annotated[str, typer.Argument(help="id de la recarga (tp_…)")]) -> None:
+    """Consulta ya /transaction/status de una recarga SUBMITTED o UNKNOWN. Nunca reenvía."""
+    from app.worker.reconcile import RecheckNotAllowedError, recheck
+
+    try:
+        estado = recheck(db.get_sessionmaker(), topup_id)
+    except RecheckNotAllowedError as e:
+        raise _fail(str(e)) from None
+    except PnError as e:
+        raise _fail(f"No se pudo consultar: {e}") from None
+    typer.echo(f"{topup_id}: {estado}")

@@ -38,7 +38,7 @@ uv run gateway --help            # CLI de administración
 2. **Cada transacción lleva un `correlationId` único** (1–50 caracteres) generado por el gateway y guardado antes de llamar.
 3. **Nunca reenviar un `topup`** después de un timeout o error de red. Consultar `GET /transaction/status/{correlationId}`; `852` = en curso, seguir consultando.
 4. **Timeout de `topup`: 130 s.** Prepaynation puede tardar hasta 2 minutos.
-5. **Enviar siempre `transactionCurrencyCode`** con la moneda local (CRC para Costa Rica). Sin él, el monto se interpreta en la moneda del wallet (USD) y no se valida contra las denominaciones del SKU.
+5. **Enviar siempre `transactionCurrencyCode`** con la moneda del face value del SKU (USD). Prepaynation rechaza la moneda local («Product does not support transaction in CRC», verificado en sandbox el 2026-12-06). La recompensa está en moneda local: el worker la convierte y la verifica con `estimatecost` (nunca menos que la recompensa, como mucho +1 %). Ver `docs/decisiones.md`, paso 7.
 6. **No fijar `skuId` en el código.** Salen del catálogo cacheado (`/catalog/getproducts?categoryId=2`, `/catalog/skus`), refrescado cada 24 h.
 7. El saldo de `/account/balance` viene con **signo negativo** en cuentas prepagas (−50 = 50 disponibles).
 8. URLs: sandbox `https://sandbox.valuetopup.com/api/v2`, producción `https://www.valuetopup.com/api/v2`. Credenciales distintas por entorno; nunca mezclarlas.

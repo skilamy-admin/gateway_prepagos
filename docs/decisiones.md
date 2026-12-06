@@ -2,6 +2,46 @@
 
 Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reciente arriba.
 
+## 2026-12-06 — Worker y reconciliación (paso 7)
+
+- **`transactionCurrencyCode` no acepta la moneda local (verificado en sandbox con `estimatecost`, 2026-12-06).** Todos los SKUs RTR de Jamaica y Costa Rica tienen `faceValueCurrency = USD` y entregan en moneda local. Resultados:
+  - `skuId 4057` (Flow 10 USD fijo) con `1400 JMD` → HTTP 500, `responseCode -1`, «Product does not support transaction in JMD». Con `10 USD` → OK, `localCurrencyAmount 1400.00 JMD`, `invoiceAmount 9.011`.
+  - `skuId 4602` (Digicel 5–100 USD, rango) con `1000 JMD` o `500 JMD` → mismo rechazo. Con `10 USD` → OK, `localCurrencyAmount 1605.00 JMD`, `invoiceAmount 7.895`.
+  - `skuId 3390` (kolbi) y `1886` (Claro CR) con `5000 CRC` → «Product does not support transaction in CRC».
+  - Coincide con la especificación: la moneda debe ser una `FaceValueCurrency` del SKU. **Contradice la regla 5 de CLAUDE.md y el brief** («transactionCurrencyCode = moneda del país»).
+- **Decisión de Skilamy (2026-12-06): convertir y verificar.** Las recompensas y los topes siguen en moneda local. El worker (`app/domain/pricing.py`):
+  - prefiere un SKU fijo que entregue exactamente el monto; si no hay, usa uno de rango, con el monto en USD = recompensa ÷ tasa del catálogo, **redondeado hacia arriba** al centavo (a la unidad si el SKU no admite decimales);
+  - confirma con `estimatecost` la moneda local que llegaría (`localCurrencyAmount`). Tolerancia: **nunca menos** que la recompensa y **como mucho +1 %**. Si la tasa de Prepaynation difiere de la del catálogo, recalcula una vez con la tasa vigente;
+  - si ningún SKU entrega el monto dentro de la tolerancia, la recarga termina en FAILED **sin llamar a topup**;
+  - envía `transactionCurrencyCode` = moneda del face value del SKU (USD). Se actualizó la regla 5 de CLAUDE.md.
+- **Códigos propios del gateway** en `error_code` (FAILED antes de enviar, sin llamada a topup): `gw_oper` (el lookup no dio un operador con SKUs de saldo), `gw_no_sku` (ningún SKU del operador cubre el monto), `gw_amount` (ninguno queda dentro de la tolerancia), `gw_retry` (5 fallos transitorios seguidos antes de enviar). Los códigos de Prepaynation se guardan tal cual.
+- **Ejecución** (`app/worker/execute.py`):
+  - `SELECT … FOR NO KEY UPDATE SKIP LOCKED`, no `FOR UPDATE`: las llamadas se registran en `topup_events` desde otra conexión y su llave foránea necesita `KEY SHARE` sobre la fila; con `FOR UPDATE` el worker se trababa.
+  - No toma recargas de productos suspendidos, ni recargas live de productos que no están en live: quedan PENDING.
+  - Fallos transitorios antes de enviar (red o HTTP 5xx en lookup/estimatecost, falta de credenciales): sigue PENDING y se reintenta en 60 s. Para esa espera se usan `next_check_at` y `attempts` mientras la fila está en PENDING; `attempts` vuelve a 0 al pasar a SUBMITTED.
+  - Resultado del topup: `000` → SUCCESS. Código con HTTP < 500 → FAILED. Timeout, error de red, `852`, HTTP 5xx, HTTP 200 sin código o recibo ilegible → UNKNOWN.
+  - Si la respuesta llega cuando la reconciliación ya cambió la fila, no se toca: queda un evento `late_response`.
+- **Reconciliación** (`app/worker/reconcile.py`): UNKNOWN con consulta vencida y SUBMITTED de más de 3 minutos. Espera 30 s, 1, 2 y 5 min, y luego cada 15 min.
+  - `000` → SUCCESS; `852` → sigue UNKNOWN; otro código con HTTP 200 → FAILED.
+  - **`043` («la transacción no existe», verificado en sandbox) → FAILED solo si pasaron 10 minutos desde el envío**; antes, sigue UNKNOWN, por si Prepaynation aún no la registró.
+  - Error de red, HTTP 5xx o 4xx sin código (p. ej. 401): el problema es la consulta, no la recarga → sigue UNKNOWN.
+  - `gateway topup recheck` consulta ya, pero no toca una SUBMITTED de menos de 3 minutos (el worker puede estar esperando la respuesta).
+- **Catálogo:** el worker lo sincroniza al arrancar y cada 24 h, para cada entorno con credenciales; si falla, reintenta en 1 h.
+- **Hora de los eventos:** los eventos de transición guardan la hora de Python, no `now()` de PostgreSQL (que es el inicio de la transacción y desordenaba la línea de tiempo).
+- **Detener el worker:** SIGTERM termina la recarga en curso, que puede tardar hasta 130 s. La unidad de systemd del paso 8 necesita `TimeoutStopSec` de más de 140 s.
+- **Prueba contra el sandbox (2026-12-06, `tests/sandbox/test_sandbox_worker.py`):**
+  - lookup de `+18765550123` → Digicel (15) → SKU de rango 4602, 8.73 USD → `localCurrencyAmount` 1401.17 JMD → SUCCESS;
+  - Flow (23), SKU fijo 4057, 10 USD → 1400 JMD → SUCCESS;
+  - número terminado en `510` → FAILED `510` «The Sku is out of stock»;
+  - número terminado en `888` → FAILED `590` «Internal system error» (la guía dice «denominación inválida»). `/transaction/status` responde el mismo `590`.
+  - número terminado en `555555` → la respuesta llega a los 90 s (dentro de los 130 s) → SUCCESS;
+  - número terminado en `666666` → **Cloudflare corta a los 125 s con HTTP 524** (su límite de lectura es 120 s), sin decir si la recarga se hizo → UNKNOWN, sin reenvío. `/transaction/status` responde `852` («in the process of Topup by the Carrier»); a los 5 minutos seguía en `852`. Producción también pasa por Cloudflare, así que un topup que tarde más de 120 s llegará siempre como 524: tratarlo como ambiguo (UNKNOWN) es obligatorio.
+- **Observaciones del sandbox:**
+  - el recibo trae `faceValue` 0.01 y `discount` 0.01; `invoiceAmount` sí coincide con `estimatecost`;
+  - **impuesto:** en Jamaica, `localCurrencyAmount` (1401.17) incluye el impuesto de venta (`salesTaxAmount` 280.23); al usuario le llega `localCurrencyAmountExcludingTax` (1120.94). La tolerancia se compara con `localCurrencyAmount`, igual que el `deliveredAmount` del catálogo con el que se validan las recompensas.
+  - **Decisión de Skilamy (2026-12-06): el monto de la recompensa incluye el impuesto.** Se compara con `localCurrencyAmount` (con impuesto), como ya hace el worker.
+- **SKUs de Costa Rica sin `benefitType` en el sandbox:** `benefit_type` llega vacío, así que el filtro de saldo (Talktime) no encuentra SKUs de Costa Rica en el sandbox. No afecta las pruebas (se hacen con Jamaica), pero hay que revisarlo con el catálogo de producción.
+
 ## 2026-11-23 — API v1 (paso 6)
 
 - **Formato de error:** `{"error": "<código>", "message": "<texto>"}`. Los códigos son los del PRD; nunca se incluyen trazas ni detalles internos.
