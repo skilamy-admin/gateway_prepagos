@@ -67,6 +67,7 @@ class PnResponse[T]:
     response_message: str | None
     payload: T | None  # solo se interpreta cuando ok es True
     raw: Any
+    trace_id: str | None = None  # traceId de los errores ProblemDetails (p. ej. 401)
 
     @property
     def ok(self) -> bool:
@@ -75,6 +76,16 @@ class PnResponse[T]:
     @property
     def in_progress(self) -> bool:
         return self.http_status == 200 and self.response_code == IN_PROGRESS
+
+    def describe(self) -> str:
+        """Resumen de una respuesta fallida para mensajes de error (sin datos sensibles)."""
+        partes = [f"HTTP {self.http_status}"]
+        if self.response_code is not None:
+            partes.append(f"responseCode {self.response_code}")
+        partes.append(self.response_message or "sin mensaje")
+        if self.trace_id:
+            partes.append(f"traceId {self.trace_id}")
+        return ", ".join(partes)
 
 
 class PnError(Exception):
@@ -117,6 +128,28 @@ def _json_amount(valor: Decimal) -> float:
     if Decimal(repr(f)) != valor:
         raise ValueError(f"el monto {valor} no se puede representar con exactitud")
     return f
+
+
+def _texto(valor: Any) -> str | None:
+    return (valor.strip() or None) if isinstance(valor, str) else None
+
+
+def _campos(datos: Any) -> tuple[str | None, str | None, str | None, Any]:
+    """(responseCode, mensaje, traceId, payLoad) de una respuesta de Prepaynation.
+
+    Hay dos formatos: el propio de la API ({responseCode, responseMessage, payLoad}) y el
+    ProblemDetails de ASP.NET ({title, status, detail, traceId}) que devuelve, por ejemplo,
+    un 401 por credenciales. El segundo no trae responseCode: se deja en None.
+    """
+    if not isinstance(datos, dict):
+        return None, None, None, None
+    codigo = datos.get("responseCode")
+    codigo = str(codigo) if codigo is not None else None
+    mensaje = _texto(datos.get("responseMessage"))
+    if mensaje is None:
+        titulo, detalle = _texto(datos.get("title")), _texto(datos.get("detail"))
+        mensaje = f"{titulo}: {detalle}" if titulo and detalle else titulo or detalle
+    return codigo, mensaje, _texto(datos.get("traceId")), datos.get("payLoad")
 
 
 class PrepaynationClient:
@@ -191,20 +224,15 @@ class PrepaynationClient:
             registro_resp = {"_no_json": r.text[:_MAX_RAW]}
         self._registrar(CallRecord(method, path, registro_req, registro_resp, r.status_code, ms))
 
-        codigo = mensaje = None
-        bruto = None
-        if isinstance(datos, dict):
-            codigo = datos.get("responseCode")
-            mensaje = datos.get("responseMessage")
-            bruto = datos.get("payLoad")
-        respuesta: PnResponse[T] = PnResponse(r.status_code, codigo, mensaje, None, datos)
+        codigo, mensaje, traza, bruto = _campos(datos)
+        respuesta: PnResponse[T] = PnResponse(r.status_code, codigo, mensaje, None, datos, traza)
         if not respuesta.ok:
             return respuesta
         try:
             payload = adapter.validate_python(bruto)
         except ValidationError as e:
             raise PnPayloadError(f"payLoad inesperado en {method} {path}: {e}") from None
-        return PnResponse(r.status_code, codigo, mensaje, payload, datos)
+        return PnResponse(r.status_code, codigo, mensaje, payload, datos, traza)
 
     def _registrar(self, registro: CallRecord) -> None:
         if self._on_call is not None:

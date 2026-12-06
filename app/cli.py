@@ -809,8 +809,5 @@ def balance(env: Annotated[PnEnv, typer.Option(help="sandbox o production")]) ->
         except PnError as e:
             raise _fail(f"Error consultando el saldo: {e}") from None
     if not r.ok or r.payload is None:
-        raise _fail(
-            f"Prepaynation respondió HTTP {r.http_status}, código {r.response_code!r} "
-            f"({r.response_message or 'sin mensaje'})"
-        )
+        raise _fail(f"Prepaynation respondió {r.describe()}")
     typer.echo(f"Saldo disponible ({env.value}): {available_balance(r.payload)}")
