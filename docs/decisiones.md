@@ -2,6 +2,15 @@
 
 Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reciente arriba.
 
+## 2026-12-06 — Worker y reconciliación (paso 7)
+
+- **`transactionCurrencyCode` no acepta la moneda local (verificado en sandbox con `estimatecost`, 2026-12-06).** Todos los SKUs RTR de Jamaica y Costa Rica tienen `faceValueCurrency = USD` y entregan en moneda local. Resultados:
+  - `skuId 4057` (Flow 10 USD fijo) con `1400 JMD` → HTTP 500, `responseCode -1`, «Product does not support transaction in JMD». Con `10 USD` → OK, `localCurrencyAmount 1400.00 JMD`, `invoiceAmount 9.011`.
+  - `skuId 4602` (Digicel 5–100 USD, rango) con `1000 JMD` o `500 JMD` → mismo rechazo. Con `10 USD` → OK, `localCurrencyAmount 1605.00 JMD`, `invoiceAmount 7.895`.
+  - `skuId 3390` (kolbi) y `1886` (Claro CR) con `5000 CRC` → «Product does not support transaction in CRC».
+  - Coincide con la especificación: la moneda debe ser una `FaceValueCurrency` del SKU. **Contradice la regla 5 de CLAUDE.md y el brief** («transactionCurrencyCode = moneda del país»). **Pendiente de decisión de Skilamy** antes de implementar la ejecución.
+- **SKUs de Costa Rica sin `benefitType` en el sandbox:** `benefit_type` llega vacío, así que el filtro de saldo (Talktime) no encuentra SKUs de Costa Rica en el sandbox. No afecta las pruebas (se hacen con Jamaica), pero hay que revisarlo con el catálogo de producción.
+
 ## 2026-11-23 — API v1 (paso 6)
 
 - **Formato de error:** `{"error": "<código>", "message": "<texto>"}`. Los códigos son los del PRD; nunca se incluyen trazas ni detalles internos.
