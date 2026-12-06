@@ -90,3 +90,91 @@ def basic_auth_of(request: httpx.Request) -> tuple[str, str]:
     valor = request.headers["Authorization"].removeprefix("Basic ")
     usuario, _, password = base64.b64decode(valor).decode().partition(":")
     return usuario, password
+
+
+class FakePrepaynation:
+    """Prepaynation con estado para probar el worker: topup, status, estimatecost y lookup.
+
+    - `topup_mode`: "ok", "timeout" (la recarga se hizo pero no llega la respuesta),
+      "lost" (timeout y Prepaynation nunca la recibió), "852", "500" o un código de error.
+    - `status`: lo que responde /transaction/status por correlationId (por defecto, 043).
+    - `rates`: tasa por SKU para estimatecost (por defecto, la del catálogo).
+    - `on_topup`: se llama al recibir un topup, antes de responder.
+    """
+
+    def __init__(self) -> None:
+        self.topup_mode = "ok"
+        self.status: dict[str, dict[str, Any]] = {}
+        self.rates: dict[int, float] = {int(s["skuId"]): s["exchangeRate"] for s in SKUS}
+        self.lookup: list[dict[str, Any]] = [{"productId": 923, "operatorId": 2}]
+        self.lookup_response: dict[str, Any] | None = None
+        self.estimate_status = 200
+        self.on_topup: Callable[[dict[str, Any]], None] | None = None
+        self.topups: list[dict[str, Any]] = []
+        self.estimates: list[dict[str, Any]] = []
+        self.status_checks: list[str] = []
+        self._catalogo = catalog_handler()
+
+    @staticmethod
+    def receipt(body: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "transactionId": 900000 + len(body["correlationId"]),
+            "transactionDate": "2026-12-06T12:00:00",
+            "invoiceAmount": round(body["amount"] * 0.9, 3),
+            "faceValue": body["amount"],
+            "discount": round(body["amount"] * 0.1, 3),
+            "fee": 0,
+            "product": {"skuId": body["skuId"], "productName": "x", "faceValue": body["amount"]},
+        }
+
+    def _json(self, cuerpo: Any, status: int = 200) -> httpx.Response:
+        return httpx.Response(status, content=json.dumps(cuerpo).encode())
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        ruta = request.url.path.removeprefix("/api/v2")
+        if ruta == "/transaction/topup":
+            body = json.loads(request.content)
+            self.topups.append(body)
+            if self.on_topup is not None:
+                self.on_topup(body)
+            cid, modo = body["correlationId"], self.topup_mode
+            if modo == "ok":
+                self.status[cid] = ok(self.receipt(body))
+                return self._json(ok(self.receipt(body)))
+            if modo == "timeout":
+                self.status[cid] = ok(self.receipt(body))
+                raise httpx.ReadTimeout("timeout", request=request)
+            if modo == "lost":
+                raise httpx.ReadTimeout("timeout", request=request)
+            if modo == "852":
+                self.status[cid] = {"responseCode": "852", "responseMessage": "In progress"}
+                return self._json(self.status[cid])
+            if modo == "500":
+                return self._json({"title": "Internal Server Error"}, 500)
+            return self._json({"responseCode": modo, "responseMessage": f"Error {modo}"})
+        if ruta.startswith("/transaction/status/"):
+            cid = ruta.rsplit("/", 1)[1]
+            self.status_checks.append(cid)
+            return self._json(
+                self.status.get(cid)
+                or {"responseCode": "043", "responseMessage": f"{cid} does not exist"}
+            )
+        if ruta == "/transaction/estimatecost":
+            body = json.loads(request.content)
+            self.estimates.append(body)
+            if self.estimate_status != 200:
+                return self._json({"title": "Error"}, self.estimate_status)
+            if body["transactionCurrencyCode"] != "USD":
+                msg = f"Product does not support transaction in {body['transactionCurrencyCode']}"
+                return self._json({"responseCode": "-1", "responseMessage": msg}, 500)
+            tasa = self.rates[body["skuId"]]
+            destino = next(s for s in SKUS if s["skuId"] == body["skuId"])["min"]
+            return self._json(ok({
+                "invoiceAmount": round(body["amount"] * 0.9, 3),
+                "faceValue": body["amount"], "faceValueCurrency": "USD",
+                "localCurrencyAmount": round(body["amount"] * tasa, 2),
+                "destinationCurrency": destino["deliveryCurrencyCode"],
+            }))  # fmt: skip
+        if ruta.startswith("/lookup/mobile/"):
+            return self._json(self.lookup_response or ok(self.lookup))
+        return self._catalogo(request)
