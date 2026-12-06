@@ -69,6 +69,14 @@ def test_basic_auth_y_registro_sin_credenciales() -> None:
     assert PASSWORD not in repr(cliente(h))
 
 
+def test_saldo_como_objeto_o_numero() -> None:
+    # El sandbox responde {"balance": n}; la especificación documenta un número suelto.
+    r = cliente(responde(ok({"balance": -100000.000}))).balance()
+    assert r.ok and r.payload == Decimal("-100000")
+    r = cliente(responde(ok(-50))).balance()
+    assert r.ok and r.payload == Decimal("-50")
+
+
 def test_saldo_negativo_es_disponible() -> None:
     assert available_balance(Decimal("-50")) == Decimal("50")
 
@@ -80,11 +88,30 @@ def test_exito_solo_con_200_y_000() -> None:
     assert not r.ok and r.http_status == 500
 
 
-def test_401_sin_json_de_prepaynation() -> None:
+def test_401_problem_details() -> None:
     registros: list[CallRecord] = []
-    r = cliente(responde({"title": "Unauthorized", "status": 401}, 401), registros).balance()
+    cuerpo = {
+        "type": "https://tools.ietf.org/html/rfc9110#section-15.5.2",
+        "title": "Unauthorized", "status": 401, "traceId": "00-abc-def-00",
+    }  # fmt: skip
+    r = cliente(responde(cuerpo, 401), registros).balance()
     assert not r.ok and r.http_status == 401 and r.response_code is None
+    assert r.response_message == "Unauthorized" and r.trace_id == "00-abc-def-00"
+    assert r.describe() == "HTTP 401, Unauthorized, traceId 00-abc-def-00"
     assert registros[0].http_status == 401
+
+
+def test_problem_details_con_detalle() -> None:
+    cuerpo = {"title": "Bad Request", "detail": "skuId inválido", "status": 400}
+    r = cliente(responde(cuerpo, 400)).balance()
+    assert r.response_message == "Bad Request: skuId inválido" and r.trace_id is None
+
+
+def test_describe_formato_propio() -> None:
+    r = cliente(responde({"responseCode": "510", "responseMessage": "Out of stock"})).balance()
+    assert r.describe() == "HTTP 200, responseCode 510, Out of stock"
+    r = cliente(responde(b"<html>error</html>", 502)).balance()
+    assert r.describe() == "HTTP 502, sin mensaje"
 
 
 def test_respuesta_no_json() -> None:

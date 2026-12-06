@@ -29,10 +29,7 @@ class SyncResult:
 
 def _exigir[T](nombre: str, r: PnResponse[T]) -> T:
     if not r.ok or r.payload is None:
-        raise CatalogSyncError(
-            f"{nombre}: HTTP {r.http_status}, responseCode {r.response_code!r} "
-            f"({r.response_message or 'sin mensaje'}). La caché anterior no se modificó."
-        )
+        raise CatalogSyncError(f"{nombre}: {r.describe()}. La caché anterior no se modificó.")
     return r.payload
 
 

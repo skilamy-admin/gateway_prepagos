@@ -2,9 +2,59 @@
 
 Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reciente arriba.
 
+## 2026-11-23 — API v1 (paso 6)
+
+- **Formato de error:** `{"error": "<código>", "message": "<texto>"}`. Los códigos son los del PRD; nunca se incluyen trazas ni detalles internos.
+- **Códigos nuevos** (desvío, para avisar a Skilamy):
+  - `invalid_request` (422): JSON mal formado, falta un campo, o llega un campo no permitido (por ejemplo `amount`: el producto nunca envía montos).
+  - `unknown_operator` (422): el campo `operator` no coincide con ningún operador del catálogo del país. El mensaje lista los válidos.
+  - `not_found` (404): la recarga no existe, es de otro producto o es del otro entorno.
+- **Orden de validación:** la idempotencia va primero, antes de validar recompensa y teléfono. El brief pone primero las validaciones, pero así un reintento devuelve la misma transacción aunque la recompensa se haya desactivado después.
+- **Creación idempotente:** `INSERT … ON CONFLICT (product_id, external_ref) DO NOTHING RETURNING id`. Si otra solicitud ganó la carrera, se devuelve esa con 200. Probado con 10 solicitudes simultáneas por HTTP: una fila, un 202 y nueve 200.
+- **Teléfono:** se acepta en formato internacional o nacional del país. Debe ser válido para la región, empezar por el `dial_prefix` del país (+1876 excluye el 658 de Jamaica) y ser móvil según phonenumbers.
+- **`operator`:** es el *nombre* del operador (Kolbi, Claro, Liberty, como dicen las notas del PRD). Se resuelve al `operatorId` de Prepaynation con el catálogo del entorno de la llave, sin distinguir mayúsculas. Se guarda con `operator_source = user`.
+- **Visibilidad:** un producto solo ve sus recargas y solo las del entorno de su llave (separación estricta test/live).
+- **Respuesta de consulta:**
+  - campos: `id`, `external_ref`, `status`, `env`, `reward_code`, `amount` (número JSON), `currency`, `phone`, `error_code`, `created_at` y `finalized_at`;
+  - `error_code` es el código de Prepaynation y solo aparece si la recarga terminó en FAILED.
+- **Rate limiting y lista de IPs, adelantados a la fase 1** a pedido de Skilamy (2026-11-23):
+  - **Rate limiting por producto** (suma de todas sus llaves; el PRD dice «por llave»):
+    - `products.rate_limit_per_minute`, 60 por defecto, se cambia con `gateway product set-rate-limit`;
+    - contador por minuto en la tabla `api_rate_windows`, incrementado con un UPSERT atómico. No hace falta Redis y funciona con varios procesos de la API;
+    - al superarlo responde 429 `rate_limited` con `Retry-After`. Las llaves inválidas no consumen el límite del producto.
+  - **Lista de IPs** (`products.allowed_ips`, IP o red CIDR, se cambia con `gateway product set-ips`):
+    - vacía = cualquier IP; con lista, otra IP recibe 403 `ip_not_allowed` (código nuevo);
+    - la IP real la entrega Nginx. En el paso 8, Nginx debe **reemplazar** `X-Forwarded-For` con `$remote_addr` (no agregarle), y uvicorn solo confía en 127.0.0.1. Si no, un cliente podría falsear su IP.
+  - Defensa adicional prevista para el paso 8: `limit_req` de Nginx por IP antes de llegar a la API.
+
+**Idempotencia por entorno (aprobado por Skilamy el 2026-11-23; desvío del PRD y del CLAUDE.md original):**
+
+- La única pasa a ser `(product_id, env, external_ref)`. Una prueba en sandbox con `user_123:curso_7` ya no bloquea la recarga real de producción con la misma referencia.
+- Dentro de cada entorno, la idempotencia es igual que antes.
+- La migración crea la restricción nueva antes de quitar la vieja.
+- CLAUDE.md quedó actualizado.
+
+**Topes de presupuesto y límite por teléfono (RF7), adelantados a la fase 1 (aprobado por Skilamy el 2026-11-23):**
+
+- **Moneda de los topes:** la moneda local del país (CRC), sobre el monto de las recompensas.
+  - Se cambió la recomendación anterior (USD sobre `invoiceAmount`): el costo en USD solo se conoce después de ejecutar y depende del operador; el monto local se conoce exacto antes.
+  - El gasto en USD queda para los reportes.
+- **Qué cuenta:** las recargas del mismo producto y entorno en PENDING, SUBMITTED, UNKNOWN o SUCCESS. Una UNKNOWN pudo haber cobrado; las FAILED liberan el presupuesto. Test y live tienen consumos separados.
+- **Día y mes** según la zona horaria del país (nueva columna `countries.timezone`, p. ej. `America/Costa_Rica`). `country add` la deduce si el país tiene una sola zona; si no (Jamaica comparte +1), exige `--timezone`.
+- **Límite por teléfono:** `max_per_phone` recargas en los últimos `per_phone_window_days` días (ventana móvil), por producto y entorno.
+- **Atomicidad:** al crear se bloquea la fila del producto (`SELECT … FOR UPDATE`), se vuelve a buscar la `external_ref` (un reintento nunca recibe `budget_exceeded`), se evalúan los límites y se inserta.
+  - Probado: con tope de 3 recompensas y 10 solicitudes simultáneas se crean exactamente 3.
+  - Costo: las creaciones de un mismo producto se serializan, lo que es aceptable con el volumen esperado.
+- **Errores:** 429 `budget_exceeded` y 429 `phone_limit_reached`, como en el PRD.
+- **CLI:** `product set-caps`, `product set-phone-limit`; `product show` muestra topes y consumo del día y del mes.
+
 ## 2026-11-23 — Cliente de Prepaynation y catálogo (paso 5)
 
 **Fuente:** especificación OpenAPI oficial (`/redocusaurus/api-v2.yaml`, enlazada desde el portal de desarrolladores de Valuetopup) y guías del portal (Transaction Flow, Authentication, Test Simulation).
+
+- Portal de desarrolladores (referencia de la API v2): https://docs.valuetopup.com/api/v2/
+- Especificación OpenAPI 3.0.4 («Valuetopup API Specification», versión `v2`): https://docs.valuetopup.com/redocusaurus/api-v2.yaml. El enlace de descarga del portal apunta a la misma ruta en el sandbox: https://sandbox.valuetopup.com/redocusaurus/api-v2.yaml
+- No quedó anotado de cuál de los dos servidores se descargó el archivo el 2026-11-23. Las URLs se agregaron el 2026-12-04.
 
 - **Campo `correlationId`:** la guía «Transaction Flow» lo escribe `corelationId`, pero la especificación usa `correlationId` (1 a 50 caracteres). Se usa el de la especificación.
 - **Tipos:** `skuId`, `productId`, `operatorId` y `transactionId` son enteros en la API. En la base se guardan como texto, como se decidió en el paso 3.
@@ -29,6 +79,8 @@ Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reci
   - empieza por `1876` y termina en `888`: denominación inválida;
   - `500`: cuenta no activada.
 - **Bloqueo (2026-11-23):** el sandbox responde HTTP 401 a todas las llamadas con las credenciales cargadas (sin espacios ni caracteres extraños). Falta la prueba manual de `balance` y `catalog sync` que pide el brief. Se pidió a Skilamy verificar las credenciales.
+- **Resuelto (2026-12-06):** Skilamy recargó las credenciales y el sandbox ya responde. Prueba manual OK: `balance` (100000 disponibles), `catalog sync` (488 productos RTR, 1336 SKUs, 123 códigos de error) y `tests/sandbox` en verde.
+- **`/account/balance` no sigue la especificación:** la especificación dice que `payLoad` es un número (`DecimalApiResponseViewModel`), pero el sandbox devuelve un objeto, `{"balance": -100000.000}`. Manda lo que responde la API: el cliente acepta el objeto y también el número suelto, por si producción sigue la especificación.
 
 ## 2026-11-23 — Seguridad y CLI de configuración (paso 4)
 

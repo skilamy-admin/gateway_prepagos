@@ -74,7 +74,7 @@ def catalog_handler(
         "/api/v2/catalog/getproducts": ok(PRODUCTS) if products is None else products,
         "/api/v2/catalog/skus": ok(SKUS) if skus is None else skus,
         "/api/v2/catalog/errors": ok(ERRORS) if errors is None else errors,
-        "/api/v2/account/balance": ok(-1234.56),
+        "/api/v2/account/balance": ok({"balance": -1234.56}),  # forma real del sandbox
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
