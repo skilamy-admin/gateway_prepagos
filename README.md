@@ -89,7 +89,7 @@ Requiere un usuario con sudo. Se parte de un Debian 13 con el usuario `gateway` 
    el script se ejecuta siempre desde `/opt` (root no debe ejecutar archivos de `/home`):
 
    ```bash
-   sudo git -c safe.directory=/home/gateway/gateway_prepagos clone --no-local \
+   sudo git -c safe.directory=/home/gateway/gateway_prepagos/.git clone --no-local \
        /home/gateway/gateway_prepagos /opt/gateway_prepagos
    sudo /opt/gateway_prepagos/deploy/desplegar.sh main
    ```
