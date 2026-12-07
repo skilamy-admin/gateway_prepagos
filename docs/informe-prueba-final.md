@@ -25,7 +25,7 @@ Prueba de los criterios de aceptación del brief técnico (paso 8), corrida el *
 | 10 | Una llave `sk_live_` no ejecuta nada mientras el producto esté en test | ✅ Cumple |
 | 11 | Recompensa con monto inválido para el SKU → rechazo antes de llamar a Prepaynation | ✅ Cumple |
 | 12 | Ningún secreto en claro en la base, los logs ni el repositorio (grep y gitleaks) | ✅ Cumple |
-| 13 | API solo por HTTPS en `recargas.skilamy.com`; el puerto de FastAPI no es accesible desde fuera | ✅ Cumple (ver observación C) |
+| 13 | API solo por HTTPS en `recargas.skilamy.com`; el puerto de FastAPI no es accesible desde fuera | ✅ Cumple (puerto 80 abierto: ver observación C) |
 | 14 | Tras reiniciar el VPS, API y worker arrancan solos | ✅ Cumple |
 | 15 | Tests en verde, cobertura ≥ 80 % en `domain/`, `worker/` y `prepaynation/` | ✅ Cumple |
 
@@ -114,6 +114,7 @@ No hubo un segundo `topup`. Ver la observación B.
 - Desde la IP pública 95.179.222.249, el puerto 8000 no responde.
 - `https://recargas.skilamy.com/health` → 200, con certificado de Let's Encrypt válido hasta el 2027-02-21.
 - HTTP → 301 a HTTPS.
+- ufw: entrada denegada por defecto; abiertos solo 22 (LIMIT), 80 y 443.
 - HTTPS por IP o con otro nombre: Nginx corta la conexión.
 - Solo se publican `/v1/` y `/health`; `/docs` → 404.
 
@@ -137,7 +138,7 @@ No hubo un segundo `topup`. Ver la observación B.
 
 **B. Llamada `topup` sin registrar si el worker muere a mitad.** El evento `pn_call` del `topup` se escribe al recibir la respuesta. Si el worker muere mientras espera, la llamada no queda en `topup_events`; sí quedan el evento `submitted` (con el SKU y el monto) y las consultas de estado posteriores. La seguridad no cambia, porque nunca se reenvía. Mejora posible para una fase siguiente: registrar el request antes de enviarlo.
 
-**C. Firewall.** El brief pide ufw con solo los puertos 22 y 443. El usuario `gateway` no puede leer `ufw status` (requiere sudo), así que no quedó verificado en este informe. El puerto 80 está abierto para la redirección a HTTPS y la renovación del certificado. Comprobar con `sudo ufw status verbose`.
+**C. Firewall.** `sudo ufw status verbose` (2026-12-07, después del reinicio): activo, entrada denegada por defecto; solo admite 22/tcp (LIMIT), 80/tcp y 443/tcp, en IPv4 e IPv6. El brief pide solo 22 y 443: el 80 queda abierto porque certbot renueva el certificado con el autenticador nginx (desafío HTTP-01, que entra por el 80) y para redirigir HTTP a HTTPS. En el 80 solo hay un 301 a HTTPS (certbot agrega su ruta de validación únicamente mientras renueva); cualquier otro nombre o el acceso por IP se corta sin respuesta (`return 444`). Desvío anotado en `docs/decisiones.md`.
 
 ## Pendientes después de la prueba
 
