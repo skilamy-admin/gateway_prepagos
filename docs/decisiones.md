@@ -2,6 +2,14 @@
 
 Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reciente arriba.
 
+## 2026-12-07 — Despliegue (paso 8)
+
+- **Despliegue con `deploy/desplegar.sh`** (root, ejecutado desde `/opt`): clona con `--no-local` desde la copia de desarrollo (ningún archivo de `/opt` queda del usuario `gateway`), deja el commit en `detached HEAD`, instala dependencias con `uv sync --frozen --no-dev` (hashes de `uv.lock`), migra como `gateway` y reinstala las unidades systemd. No toca Nginx ni el archivo `env`.
+- **uv para root en `/usr/local/bin`**: el VPS no tiene `python3-venv` (falta `ensurepip`) y root no debe ejecutar el uv de `/home/gateway/.local/bin`, que el usuario `gateway` puede modificar. Pendiente de aprobación.
+- **Unidades systemd** con `ProtectSystem=strict`, `ProtectHome=yes`, sin capacidades y `Restart=always`. El worker usa `KillMode=mixed` y `TimeoutStopSec=180` (un topup tarda hasta 130 s).
+- **Nginx:** el sitio `default` deja de estar habilitado; `deploy/nginx-recargas.conf` tiene servidores por defecto que cortan cualquier otro nombre (`return 444` en el 80, `ssl_reject_handshake` en el 443). Solo se publican `/v1/` y `/health`. `X-Forwarded-For` se reemplaza con `$remote_addr`; `limit_req` de 10 solicitudes/s por IP (ráfaga de 20) antes de la API.
+- **Backups:** el PRD pide dump diario cifrado hacia Nextcloud (Hetzner); configurar ese envío toca un servidor de Skilamy distinto del VPS, así que queda fuera del paso 8 salvo aprobación. El README documenta qué respaldar y cómo restaurar.
+
 ## 2026-12-06 — Worker y reconciliación (paso 7)
 
 - **`transactionCurrencyCode` no acepta la moneda local (verificado en sandbox con `estimatecost`, 2026-12-06).** Todos los SKUs RTR de Jamaica y Costa Rica tienen `faceValueCurrency = USD` y entregan en moneda local. Resultados:
