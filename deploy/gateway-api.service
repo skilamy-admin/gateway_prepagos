@@ -1,0 +1,44 @@
+# Gateway_prepagos — API v1. Se instala en /etc/systemd/system/ con deploy/desplegar.sh.
+# Escucha solo en 127.0.0.1 (GATEWAY_API_HOST/PORT); Nginx la publica por HTTPS.
+[Unit]
+Description=Gateway_prepagos: API v1 (FastAPI en 127.0.0.1)
+Documentation=file:///opt/gateway_prepagos/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=exec
+User=gateway
+Group=gateway
+WorkingDirectory=/opt/gateway_prepagos
+EnvironmentFile=/etc/gateway_prepagos/env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/gateway_prepagos/.venv/bin/gateway serve
+Restart=always
+RestartSec=5
+
+# Endurecimiento: el servicio no puede escribir en disco ni ver /home.
+# Solo necesita leer /opt/gateway_prepagos y /etc/gateway_prepagos, y el socket de PostgreSQL.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

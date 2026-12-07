@@ -5,18 +5,18 @@ WhatsApp, LMS LearnDash, etc.) al gateway de recargas móviles. Describe el cont
 API v1 tal como está implementado. Si algo aquí contradice lo que responde el gateway,
 manda el gateway: avisa a Skilamy de la diferencia.
 
-> Versión del contrato: API v1, 2026-11-24. Fuente: rama `paso-6-api-v1` del repositorio
-> `skilamy-admin/gateway_prepagos` (`app/api/`).
+> Versión del contrato: API v1, 2026-11-24 (sin cambios). Estado actualizado el 2026-12-07.
+> Fuente: repositorio `skilamy-admin/gateway_prepagos` (`app/api/`).
 
 ## 0. Estado actual del gateway (leer primero)
 
 | Pieza | Estado |
 |---|---|
 | API v1 (`/v1/topups`, `/v1/rewards`) | Implementada y probada. |
-| Ejecución de recargas (worker) | Implementada y probada contra el sandbox (rama `paso-7-worker`). Se activa en el servidor con el despliegue del paso 8. |
-| Dominio público `https://recargas.skilamy.com` | **Aún no desplegado** (Nginx + HTTPS llega en el paso 8). |
+| Ejecución de recargas (worker) | En marcha en el servidor. Criterios de aceptación de la fase 1 probados contra el sandbox el 2026-12-07. |
+| Dominio público `https://recargas.skilamy.com` | Publicado, solo HTTPS (HTTP redirige). Solo responden `/v1/…` y `/health`. |
 | Webhooks de resultado | **No implementados** (fase 2). Hoy el resultado se obtiene consultando. |
-| Entorno de producción (`sk_live_`) | No habilitado. Todo el desarrollo va contra `sk_test_` (sandbox). |
+| Entorno de producción (`sk_live_`) | No habilitado para ningún producto. Skilamy lo activa por producto; hasta entonces una llave `sk_live_` recibe `403 product_suspended`. Integra con `sk_test_` (sandbox). |
 
 Diseña la integración para que funcione **solo con consultas** (polling) y deja el
 receptor de webhook preparado pero opcional (ver §8).

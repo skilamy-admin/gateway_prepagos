@@ -2,6 +2,15 @@
 
 Desvíos del PRD y decisiones técnicas importantes, con su motivo. La más reciente arriba.
 
+## 2026-12-07 — Despliegue (paso 8)
+
+- **Despliegue con `deploy/desplegar.sh`** (root, ejecutado desde `/opt`): clona con `--no-local` desde la copia de desarrollo (ningún archivo de `/opt` queda del usuario `gateway`), deja el commit en `detached HEAD`, instala dependencias con `uv sync --frozen --no-dev` (hashes de `uv.lock`), migra como `gateway` y reinstala las unidades systemd. No toca Nginx ni el archivo `env`.
+- **uv para root en `/usr/local/bin`**: el VPS no tiene `python3-venv` (falta `ensurepip`) y root no debe ejecutar el uv de `/home/gateway/.local/bin`, que el usuario `gateway` puede modificar. Pendiente de aprobación.
+- **Unidades systemd** con `ProtectSystem=strict`, `ProtectHome=yes`, sin capacidades y `Restart=always`. El worker usa `KillMode=mixed` y `TimeoutStopSec=180` (un topup tarda hasta 130 s).
+- **Nginx:** el sitio `default` deja de estar habilitado; `deploy/nginx-recargas.conf` tiene servidores por defecto que cortan cualquier otro nombre (`return 444` en el 80, `ssl_reject_handshake` en el 443). Solo se publican `/v1/` y `/health`. `X-Forwarded-For` se reemplaza con `$remote_addr`; `limit_req` de 10 solicitudes/s por IP (ráfaga de 20) antes de la API.
+- **Firewall: el puerto 80 queda abierto** (desvío del brief, que pide solo 22 y 443). certbot renueva el certificado con el autenticador nginx, cuyo desafío HTTP-01 entra por el 80; además el 80 redirige a HTTPS. Sin el 80 la renovación fallaría y el certificado vence el 2027-02-21. Alternativa si Skilamy prefiere cerrarlo: desafío DNS-01, que necesita acceso a la API del DNS de skilamy.com. Verificado con `sudo ufw status verbose` el 2026-12-07: 22 (LIMIT), 80 y 443, el resto denegado.
+- **Backups:** el PRD pide dump diario cifrado hacia Nextcloud (Hetzner); configurar ese envío toca un servidor de Skilamy distinto del VPS, así que queda fuera del paso 8 salvo aprobación. El README documenta qué respaldar y cómo restaurar.
+
 ## 2026-12-06 — Worker y reconciliación (paso 7)
 
 - **`transactionCurrencyCode` no acepta la moneda local (verificado en sandbox con `estimatecost`, 2026-12-06).** Todos los SKUs RTR de Jamaica y Costa Rica tienen `faceValueCurrency = USD` y entregan en moneda local. Resultados:
