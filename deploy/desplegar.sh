@@ -34,7 +34,9 @@ git_() { git -C "$DESTINO" "$@"; }
 # 1. Código. --no-local: copia los objetos en vez de enlazarlos, para que ningún archivo
 #    de /opt sea del usuario gateway.
 if [[ ! -d $DESTINO/.git ]]; then
-    git clone --no-local --config remote.origin.uploadpack="$UPLOAD_PACK" "$FUENTE" "$DESTINO"
+    # clone no lee remote.origin.uploadpack (usa su propio --upload-pack): van los dos.
+    git clone --no-local --upload-pack "$UPLOAD_PACK" \
+        --config remote.origin.uploadpack="$UPLOAD_PACK" "$FUENTE" "$DESTINO"
 fi
 git_ fetch --prune origin
 if git_ rev-parse --verify --quiet "origin/$REF^{commit}" >/dev/null; then
