@@ -57,7 +57,7 @@ uv run gateway --help            # CLI de administración
 ## Seguridad
 
 - Llaves de producto: solo hash SHA-256 + prefijo visible en base; comparación en tiempo constante.
-- Credenciales de Prepaynation cifradas con Fernet; llave maestra en `GATEWAY_MASTER_KEY` (`/etc/gateway_prepagos/env`, `0600`).
+- Credenciales de Prepaynation cifradas con Fernet; llave maestra en `GATEWAY_MASTER_KEY` (`/etc/gateway_prepagos/env`, `root:gateway` `0640`: el servicio lo lee pero no lo modifica; ver `docs/decisiones.md`).
 - Ningún secreto en el repositorio, logs, excepciones, tests ni respuestas de la API. Usar `env.example` sin valores.
 - **No usar ni pedir credenciales de producción.** Las carga Skilamy. Todo el desarrollo y las pruebas van contra el sandbox.
 
