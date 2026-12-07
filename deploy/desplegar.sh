@@ -24,15 +24,17 @@ command -v uv >/dev/null || die "falta uv en el PATH de root (ver README, «Inst
 [[ "$(stat -c '%U:%G %a' "$ENV_FILE")" == "root:gateway 640" ]] \
     || die "$ENV_FILE debe ser root:gateway 0640"
 
-# La fuente es del usuario gateway: git exige una excepción para su carpeta .git
-# (upload-pack revisa esa ruta, no la de la copia de trabajo).
-SEGURO=(-c safe.directory="$FUENTE" -c safe.directory="$FUENTE/.git")
-git_() { git "${SEGURO[@]}" -c safe.directory="$DESTINO" -C "$DESTINO" "$@"; }
+# La fuente es del usuario gateway y git (como root) exige una excepción safe.directory
+# para su carpeta .git. Al clonar desde una ruta local, git borra la configuración de
+# -c antes de lanzar upload-pack, así que la excepción va dentro del propio comando
+# upload-pack, guardado en la configuración del clon (vale también para cada fetch).
+UPLOAD_PACK="git -c safe.directory=$FUENTE/.git upload-pack"
+git_() { git -C "$DESTINO" "$@"; }
 
 # 1. Código. --no-local: copia los objetos en vez de enlazarlos, para que ningún archivo
 #    de /opt sea del usuario gateway.
 if [[ ! -d $DESTINO/.git ]]; then
-    git "${SEGURO[@]}" clone --no-local "$FUENTE" "$DESTINO"
+    git clone --no-local --config remote.origin.uploadpack="$UPLOAD_PACK" "$FUENTE" "$DESTINO"
 fi
 git_ fetch --prune origin
 if git_ rev-parse --verify --quiet "origin/$REF^{commit}" >/dev/null; then

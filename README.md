@@ -89,10 +89,16 @@ Requiere un usuario con sudo. Se parte de un Debian 13 con el usuario `gateway` 
    el script se ejecuta siempre desde `/opt` (root no debe ejecutar archivos de `/home`):
 
    ```bash
-   sudo git -c safe.directory=/home/gateway/gateway_prepagos/.git clone --no-local \
+   sudo git clone --no-local \
+       --config remote.origin.uploadpack="git -c safe.directory=/home/gateway/gateway_prepagos/.git upload-pack" \
        /home/gateway/gateway_prepagos /opt/gateway_prepagos
    sudo /opt/gateway_prepagos/deploy/desplegar.sh main
    ```
+
+   La copia de desarrollo es del usuario `gateway`, así que git (como root) necesita la
+   excepción `safe.directory`. Como git no pasa la opción `-c` a `upload-pack` al clonar desde
+   una ruta local, la excepción va dentro del comando `upload-pack`, que queda guardado en el
+   clon y sirve también para cada `fetch`.
 
    El repositorio fuente es la copia de desarrollo (cuyo `origin` es
    `git@github.com:skilamy-admin/gateway_prepagos.git`). Para desplegar desde otro clon:
