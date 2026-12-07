@@ -11,6 +11,8 @@ LMS LearnDash…) hacia la API Valuetopup v2 de Prepaynation.
 Reglas de trabajo y del dominio: ver [`CLAUDE.md`](CLAUDE.md).
 Desvíos y decisiones: ver [`docs/decisiones.md`](docs/decisiones.md).
 
+Prueba final de la fase 1 (criterios de aceptación): [`docs/informe-prueba-final.md`](docs/informe-prueba-final.md).
+
 Integración de servicios cliente: [`docs/client/`](docs/client/) — `integracion-agentes.md`
 (contrato técnico, para agentes) y `Guía de conexión al gateway.docx` (para personas).
 
